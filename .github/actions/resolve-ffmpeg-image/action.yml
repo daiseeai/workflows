@@ -3,7 +3,11 @@ description: Read the reviewed multi-platform image digest from deploy.devops
 inputs:
   ssh-key:
     description: Read-only key for the private deploy.devops repository
-    required: true
+    required: false
+  local-lockfile:
+    description: Proposed lockfile in the publisher workspace for PR validation
+    required: false
+    default: ""
 outputs:
   image:
     description: Fully qualified image reference pinned by index digest
@@ -14,13 +18,17 @@ outputs:
   build:
     description: Upstream FFmpeg build identifier
     value: ${{ steps.pin.outputs.build }}
+  pin-source:
+    description: Origin of the verified source archives
+    value: ${{ steps.pin.outputs.pin-source }}
   source-commit:
     description: Publisher commit
     value: ${{ steps.pin.outputs.source-commit }}
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - if: inputs.local-lockfile == ''
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: daiseeai/deploy.devops
         ref: main
@@ -31,5 +39,7 @@ runs:
         persist-credentials: false
     - id: pin
       shell: bash
+      env:
+        LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
       run: |
-        python3 "$GITHUB_ACTION_PATH/resolve.py" "$GITHUB_WORKSPACE/.ffmpeg-image/ffmpeg-image.lock.json" >> "$GITHUB_OUTPUT"
+        python3 "$GITHUB_ACTION_PATH/resolve.py" "${LOCAL_LOCKFILE:-$GITHUB_WORKSPACE/.ffmpeg-image/ffmpeg-image.lock.json}" >> "$GITHUB_OUTPUT"

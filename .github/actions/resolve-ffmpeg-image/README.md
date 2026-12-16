@@ -5,4 +5,6 @@ Pass a read-only `ssh-key` to check out the approved image lock from
 for a binary stage. The caller needs GHCR read access. Missing locks,
 tags, other registries and invalid digests fail before the Docker build.
 
-The additional outputs are `build`, `version` and `source-commit`.
+The additional outputs are `build`, `version`, `pin-source` and `source-commit`.
+
+Publisher PR validation passes `local-lockfile: ffmpeg-image.lock.json` to check the proposed file in its own checkout.

@@ -69,7 +69,7 @@ printf %s "$PAYLOAD" > "$4"
 
     def test_image_pin(self):
         path = self.root / "image.json"
-        pin = dict(image="ghcr.io/daiseeai/ffmpeg", version="10.1", build="n10.1-example",
+        pin = dict(pin_source="lockfile", image="ghcr.io/daiseeai/ffmpeg", version="10.1", build="n10.1-example",
                    digest="sha256:" + "a" * 64, source_commit="b" * 40)
 
         def resolve(**changes):
@@ -78,7 +78,7 @@ printf %s "$PAYLOAD" > "$4"
 
         self.assertIn(f"image={pin['image']}@{pin['digest']}", resolve().stdout)
         for invalid in (dict(image="other"), dict(digest="latest"), dict(build="a\nb"),
-                        dict(source_commit="main"), dict(version=None)):
+                        dict(source_commit="main"), dict(pin_source="bad"), dict(version=None)):
             result = resolve(**invalid)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
