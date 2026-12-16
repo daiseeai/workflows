@@ -24,6 +24,9 @@ outputs:
   source-commit:
     description: Publisher commit
     value: ${{ steps.pin.outputs.source-commit }}
+  lock-commit:
+    description: Exact deploy.devops checkout containing the resolved image lock
+    value: ${{ steps.pin.outputs.lock-commit }}
 runs:
   using: composite
   steps:

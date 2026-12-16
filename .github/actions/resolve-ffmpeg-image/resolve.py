@@ -1,6 +1,8 @@
 """Validate the promoted FFmpeg image before emitting GitHub Actions outputs."""
+
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +31,20 @@ def resolve(pin):
     }
 
 
+def resolve_checkout(path: Path):
+    # A missing nested checkout must never fall back to the application's HEAD.
+    if not (path.parent / ".git").exists() or path.is_symlink():
+        raise ValueError("Expected a lockfile at the root of the deploy.devops checkout")
+    git = ["git", "-C", str(path.parent)]
+    commit = subprocess.check_output([*git, "rev-parse", "--verify", "HEAD"], text=True).strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Invalid deploy.devops checkout SHA")
+    contents = subprocess.check_output([*git, "show", f"{commit}:{path.name}"])
+    if path.read_bytes() != contents:
+        raise ValueError("FFmpeg image lock differs from the checked-out commit")
+    return {**resolve(json.loads(contents)), "lock-commit": commit}
+
+
 if __name__ == "__main__":
-    for key, value in resolve(json.loads(Path(sys.argv[1]).read_text())).items():
+    for key, value in resolve_checkout(Path(sys.argv[1])).items():
         print(f"{key}={value}")

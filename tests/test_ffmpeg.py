@@ -146,9 +146,13 @@ printf %s "$PAYLOAD" > "$4"
         self.assertIn("ffmpeg-pin-source=override", (self.root / "outputs").read_text())
         self.assertIn(f"ffmpeg-sha256={self.sha['arm64']}", (self.root / "outputs").read_text())
 
-    def test_image_pin(self):
-        path = self.root / "image.json"
-        pin = {
+
+class ImageLockTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pin = {
             "pin_source": "lockfile",
             "image": "ghcr.io/daiseeai/ffmpeg",
             "version": "10.1",
@@ -156,17 +160,44 @@ printf %s "$PAYLOAD" > "$4"
             "digest": "sha256:" + "a" * 64,
             "source_commit": "b" * 40,
         }
+        self.git("init", "-q")
 
-        def resolve(**changes):
-            path.write_text(json.dumps({**pin, **changes}))
-            return subprocess.run(
-                [sys.executable, str(RESOLVE), str(path)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+    def git(self, *args):
+        return subprocess.check_output(
+            [
+                "git",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=self.root,
+            text=True,
+        ).strip()
 
-        self.assertIn(f"image={pin['image']}@{pin['digest']}", resolve().stdout)
+    def commit(self, **changes):
+        Path(self.root, "ffmpeg-image.lock.json").write_text(json.dumps({**self.pin, **changes}))
+        self.git("add", "ffmpeg-image.lock.json")
+        self.git("commit", "-qm", "Select image")
+        return self.git("rev-parse", "HEAD")
+
+    def resolve(self, cwd=None, path="ffmpeg-image.lock.json"):
+        return subprocess.run(
+            [sys.executable, str(RESOLVE), path],
+            cwd=cwd or self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_local_promotion_and_invalid_pins(self):
+        sha = self.commit()
+        result = self.resolve()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"lock-commit={sha}", result.stdout)
         for invalid in (
             {"image": "other"},
             {"digest": "latest"},
@@ -175,6 +206,48 @@ printf %s "$PAYLOAD" > "$4"
             {"pin_source": "bad"},
             {"version": None},
         ):
-            result = resolve(**invalid)
+            self.commit(**invalid)
+            result = self.resolve()
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid FFmpeg image lock field", result.stderr)
             self.assertEqual(result.stdout, "")
+
+    def test_nested_checkout_promotion_and_rollback(self):
+        app = self.root
+        app_sha = self.commit()
+        self.root = app / ".ffmpeg-image"
+        self.root.mkdir()
+        self.git("init", "-q")
+
+        def select(**changes):
+            sha = self.commit(**changes)
+            result = self.resolve(app, ".ffmpeg-image/ffmpeg-image.lock.json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            outputs = dict(line.split("=", 1) for line in result.stdout.splitlines())
+            self.assertEqual(outputs.pop("lock-commit"), sha)
+            self.assertNotEqual(sha, app_sha)
+            lock = json.loads(self.git("show", f"{sha}:ffmpeg-image.lock.json"))
+            self.assertEqual(outputs["image"], f"{lock['image']}@{lock['digest']}")
+            self.assertEqual(outputs["source-commit"], lock["source_commit"])
+            return sha, outputs
+
+        original, first = select(lock_commit="f" * 40)
+        _, second = select(digest="sha256:" + "c" * 64, source_commit="d" * 40)
+        rollback, restored = select(lock_commit="f" * 40)
+        self.assertNotEqual(original, rollback)
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, restored)
+
+    def test_modified_lock_and_missing_nested_checkout_fail_closed(self):
+        self.commit()
+        path = self.root / "ffmpeg-image.lock.json"
+        path.write_text(json.dumps({**self.pin, "digest": "sha256:" + "c" * 64}))
+        result = self.resolve()
+        self.assertIn("differs from the checked-out commit", result.stderr)
+        self.assertEqual(result.stdout, "")
+        nested = self.root / ".ffmpeg-image"
+        nested.mkdir()
+        (nested / path.name).write_bytes(path.read_bytes())
+        result = self.resolve(path=str(nested / path.name))
+        self.assertIn("deploy.devops checkout", result.stderr)
+        self.assertEqual(result.stdout, "")
