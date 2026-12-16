@@ -32,29 +32,32 @@ def _require_safe_token(name: str, value: str) -> str:
 def from_lockfile(path: Path) -> dict[str, str]:
     pin = json.loads(path.read_text())
     for key in ("s3_bucket", "build", "version", "sha256"):
-        if key not in pin:
+        if not isinstance(pin, dict) or key not in pin:
             raise SystemExit(f"{path} missing key: {key}")
     sha = pin["sha256"]
     for arch in ("amd64", "arm64"):
-        if arch not in sha:
+        if not isinstance(sha, dict) or arch not in sha:
             raise SystemExit(f"{path} missing sha256.{arch}")
+    for value in (pin["s3_bucket"], pin["build"], pin["version"], sha["amd64"], sha["arm64"]):
+        if not isinstance(value, str):
+            raise SystemExit("pin values must be strings")
     return {
-        "FFMPEG_S3_BUCKET": _require_safe_token("s3_bucket", str(pin["s3_bucket"])),
-        "FFMPEG_BUILD": _require_safe_token("build", str(pin["build"])),
-        "FFMPEG_VERSION": _require_safe_token("version", str(pin["version"])),
+        "FFMPEG_S3_BUCKET": _require_safe_token("s3_bucket", pin["s3_bucket"]),
+        "FFMPEG_BUILD": _require_safe_token("build", pin["build"]),
+        "FFMPEG_VERSION": _require_safe_token("version", pin["version"]),
         "FFMPEG_SHA256_AMD64": _require_sha256(
-            "sha256.amd64", str(sha["amd64"]).lower()
+            "sha256.amd64", sha["amd64"].lower()
         ),
         "FFMPEG_SHA256_ARM64": _require_sha256(
-            "sha256.arm64", str(sha["arm64"]).lower()
+            "sha256.arm64", sha["arm64"].lower()
         ),
         "FFMPEG_PIN_SOURCE": "lockfile",
     }
 
 
 def from_override_env() -> dict[str, str]:
-    reason = os.environ.get("FFMPEG_PIN_OVERRIDE_REASON", "").strip()
-    if not reason:
+    reason = os.environ.get("FFMPEG_PIN_OVERRIDE_REASON", "")
+    if not reason.strip():
         raise SystemExit(
             "ffmpeg_pin_override requires ffmpeg_pin_override_reason "
             "(incident URL or short why)"

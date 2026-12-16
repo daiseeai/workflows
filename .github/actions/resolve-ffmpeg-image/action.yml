@@ -1,0 +1,35 @@
+name: Resolve approved FFmpeg image
+description: Read the reviewed multi-platform image digest from deploy.devops
+inputs:
+  ssh-key:
+    description: Read-only key for the private deploy.devops repository
+    required: true
+outputs:
+  image:
+    description: Fully qualified image reference pinned by index digest
+    value: ${{ steps.pin.outputs.image }}
+  version:
+    description: FFmpeg version
+    value: ${{ steps.pin.outputs.version }}
+  build:
+    description: Upstream FFmpeg build identifier
+    value: ${{ steps.pin.outputs.build }}
+  source-commit:
+    description: Publisher commit
+    value: ${{ steps.pin.outputs.source-commit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: daiseeai/deploy.devops
+        ref: main
+        path: .ffmpeg-image
+        sparse-checkout: /ffmpeg-image.lock.json
+        sparse-checkout-cone-mode: false
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+    - id: pin
+      shell: bash
+      run: |
+        python3 "$GITHUB_ACTION_PATH/resolve.py" "$GITHUB_WORKSPACE/.ffmpeg-image/ffmpeg-image.lock.json" >> "$GITHUB_OUTPUT"
