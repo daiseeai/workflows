@@ -6,8 +6,8 @@ description: >
   GITHUB_ENV for docker build --build-arg.
 
   Caller must configure AWS credentials with s3:GetObject on the archives
-  bucket before this action runs. For private lockfile checkout, pass ssh-key
-  (typically secrets.BUILD_SSH_KEY) or ensure github.token can read deploy.devops.
+  bucket before this action runs. Pass ssh-key (typically secrets.BUILD_SSH_KEY)
+  so the action can checkout private daiseeai/deploy.devops for the lockfile.
 
 inputs:
   working-directory:
@@ -28,14 +28,9 @@ inputs:
     default: ffmpeg.lock.json
   ssh-key:
     description: >
-      Optional SSH key for checking out lockfile-repository (e.g.
-      secrets.BUILD_SSH_KEY). Prefer this for private org repos.
-    required: false
-    default: ""
-  token:
-    description: GitHub token used when ssh-key is empty
-    required: false
-    default: ${{ github.token }}
+      SSH key for checking out lockfile-repository (e.g. secrets.BUILD_SSH_KEY).
+      Required for the normal (non-override) path.
+    required: true
   override:
     description: >
       If true, use FFMPEG_OVERRIDE_* environment variables (from org Actions
@@ -79,8 +74,8 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Checkout canonical FFmpeg pin lockfile (SSH)
-      if: inputs.override != 'true' && inputs.ssh-key != ''
+    - name: Checkout canonical FFmpeg pin lockfile
+      if: inputs.override != 'true'
       uses: actions/checkout@v4
       with:
         repository: ${{ inputs.lockfile-repository }}
@@ -89,18 +84,6 @@ runs:
         sparse-checkout: ${{ inputs.lockfile-path }}
         sparse-checkout-cone-mode: false
         ssh-key: ${{ inputs.ssh-key }}
-        persist-credentials: false
-
-    - name: Checkout canonical FFmpeg pin lockfile (token)
-      if: inputs.override != 'true' && inputs.ssh-key == ''
-      uses: actions/checkout@v4
-      with:
-        repository: ${{ inputs.lockfile-repository }}
-        ref: ${{ inputs.lockfile-ref }}
-        path: ${{ runner.temp }}/ffmpeg-pin-sot
-        sparse-checkout: ${{ inputs.lockfile-path }}
-        sparse-checkout-cone-mode: false
-        token: ${{ inputs.token }}
         persist-credentials: false
 
     - name: Resolve pin, fetch archive, verify SHA-256
