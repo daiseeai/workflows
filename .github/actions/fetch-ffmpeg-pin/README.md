@@ -1,17 +1,18 @@
 # fetch-ffmpeg-pin
 
-Composite action: resolve `ffmpeg.lock.json` (or break-glass org Actions
-variables), download the matching archive from the devops FFmpeg S3 bucket,
-verify SHA-256, and export pin fields to `$GITHUB_ENV` for
-`docker build --build-arg`.
+Composite action: resolve the **canonical** `ffmpeg.lock.json` from
+[`daiseeai/deploy.devops`](https://github.com/daiseeai/deploy.devops) (or
+break-glass org Actions variables), download the matching archive from the
+devops FFmpeg S3 bucket, verify SHA-256, and export pin fields to
+`$GITHUB_ENV` for `docker build --build-arg`.
 
 ## Prerequisites
 
 1. AWS credentials with `s3:GetObject` / `s3:ListBucket` on the archives bucket
    (typically `aws-actions/configure-aws-credentials` assuming the devops
    GitHub deploy role) **before** this action.
-2. A lockfile in the consumer repo (see call-upload `ffmpeg.lock.json`), unless
-   using override.
+2. Ability to checkout `daiseeai/deploy.devops` (pass `ssh-key:
+   ${{ secrets.BUILD_SSH_KEY }}` for private org repos), unless using override.
 3. For override: job env must set `FFMPEG_OVERRIDE_S3_BUCKET`,
    `FFMPEG_OVERRIDE_BUILD`, `FFMPEG_OVERRIDE_VERSION`,
    `FFMPEG_OVERRIDE_SHA256_AMD64`, `FFMPEG_OVERRIDE_SHA256_ARM64` (usually from
@@ -28,13 +29,19 @@ verify SHA-256, and export pin fields to `$GITHUB_ENV` for
 - uses: daiseeai/workflows/.github/actions/fetch-ffmpeg-pin@<pin-sha>
   with:
     working-directory: call-upload
+    ssh-key: ${{ secrets.BUILD_SSH_KEY }}
     override: ${{ inputs.ffmpeg_pin_override == true }}
     override-reason: ${{ inputs.ffmpeg_pin_override_reason }}
 ```
 
 Pin the action to a commit SHA (same practice as other workflows in this repo).
 
+Image repos do **not** own a day-to-day lockfile. Bump the pin in
+`deploy.devops` (`ffmpeg.lock.json`); see that repo’s `FFMPEG_PIN.md`.
+
 ## Lockfile schema
+
+Owned by `daiseeai/deploy.devops` at repo-root `ffmpeg.lock.json`:
 
 ```json
 {

@@ -1,21 +1,41 @@
 name: Fetch pinned FFmpeg archive
 description: >
-  Resolve ffmpeg.lock.json (or break-glass org Actions variable override),
-  download the matching archive from the devops S3 bucket, verify SHA-256, and
-  export pin fields to GITHUB_ENV for docker build --build-arg.
+  Resolve the canonical ffmpeg.lock.json from daiseeai/deploy.devops (or
+  break-glass org Actions variable override), download the matching archive
+  from the devops S3 bucket, verify SHA-256, and export pin fields to
+  GITHUB_ENV for docker build --build-arg.
 
   Caller must configure AWS credentials with s3:GetObject on the archives
-  bucket before this action runs.
+  bucket before this action runs. For private lockfile checkout, pass ssh-key
+  (typically secrets.BUILD_SSH_KEY) or ensure github.token can read deploy.devops.
 
 inputs:
-  lockfile:
-    description: Path to ffmpeg.lock.json relative to working-directory
-    required: false
-    default: ffmpeg.lock.json
   working-directory:
-    description: Directory containing the lockfile; archive is written here
+    description: Directory where the archive is written for docker build
     required: false
     default: "."
+  lockfile-repository:
+    description: GitHub repo that owns the canonical ffmpeg.lock.json
+    required: false
+    default: daiseeai/deploy.devops
+  lockfile-ref:
+    description: Git ref in lockfile-repository (branch, tag, or SHA)
+    required: false
+    default: main
+  lockfile-path:
+    description: Path to the lockfile inside lockfile-repository
+    required: false
+    default: ffmpeg.lock.json
+  ssh-key:
+    description: >
+      Optional SSH key for checking out lockfile-repository (e.g.
+      secrets.BUILD_SSH_KEY). Prefer this for private org repos.
+    required: false
+    default: ""
+  token:
+    description: GitHub token used when ssh-key is empty
+    required: false
+    default: ${{ github.token }}
   override:
     description: >
       If true, use FFMPEG_OVERRIDE_* environment variables (from org Actions
@@ -59,6 +79,30 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Checkout canonical FFmpeg pin lockfile (SSH)
+      if: inputs.override != 'true' && inputs.ssh-key != ''
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ inputs.lockfile-repository }}
+        ref: ${{ inputs.lockfile-ref }}
+        path: ${{ runner.temp }}/ffmpeg-pin-sot
+        sparse-checkout: ${{ inputs.lockfile-path }}
+        sparse-checkout-cone-mode: false
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+
+    - name: Checkout canonical FFmpeg pin lockfile (token)
+      if: inputs.override != 'true' && inputs.ssh-key == ''
+      uses: actions/checkout@v4
+      with:
+        repository: ${{ inputs.lockfile-repository }}
+        ref: ${{ inputs.lockfile-ref }}
+        path: ${{ runner.temp }}/ffmpeg-pin-sot
+        sparse-checkout: ${{ inputs.lockfile-path }}
+        sparse-checkout-cone-mode: false
+        token: ${{ inputs.token }}
+        persist-credentials: false
+
     - name: Resolve pin, fetch archive, verify SHA-256
       id: fetch
       shell: bash
@@ -67,24 +111,46 @@ runs:
         FFMPEG_PIN_OVERRIDE: ${{ inputs.override }}
         FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
-        LOCKFILE: ${{ inputs.lockfile }}
+        LOCKFILE_PATH: ${{ runner.temp }}/ffmpeg-pin-sot/${{ inputs.lockfile-path }}
         ARCHIVE_NAME: ${{ inputs.archive-name }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
 
-        resolve=(python3 "${ACTION_PATH}/resolve_ffmpeg_pin.py" --lockfile "${LOCKFILE}")
+        resolve=(python3 "${ACTION_PATH}/resolve_ffmpeg_pin.py")
         if [ "${FFMPEG_PIN_OVERRIDE}" = "true" ]; then
           resolve+=(--override)
+        else
+          resolve+=(--lockfile "${LOCKFILE_PATH}")
         fi
+
+        # KEY=value lines: append to GITHUB_ENV (spaces in values are fine there),
+        # then load into this shell without `source` (which breaks on spaces).
         "${resolve[@]}" | tee /tmp/ffmpeg-pin.env >> "${GITHUB_ENV}"
-        set -a
-        # shellcheck disable=SC1091
-        . /tmp/ffmpeg-pin.env
-        set +a
+        while IFS= read -r line || [ -n "${line}" ]; do
+          [ -z "${line}" ] && continue
+          case "${line}" in
+            *=*) ;;
+            *)
+              echo "invalid pin env line: ${line}"
+              exit 1
+              ;;
+          esac
+          key="${line%%=*}"
+          value="${line#*=}"
+          case "${key}" in
+            FFMPEG_S3_BUCKET|FFMPEG_BUILD|FFMPEG_VERSION|FFMPEG_SHA256_AMD64|FFMPEG_SHA256_ARM64|FFMPEG_PIN_SOURCE)
+              export "${key}=${value}"
+              ;;
+            *)
+              echo "unexpected pin env key: ${key}"
+              exit 1
+              ;;
+          esac
+        done < /tmp/ffmpeg-pin.env
 
         if [ "${FFMPEG_PIN_SOURCE}" = "override" ]; then
-          echo "::warning::BREAK-GLASS FFmpeg pin override — using org Actions variables, not ${LOCKFILE}. Reason: ${FFMPEG_PIN_OVERRIDE_REASON}. Land a lockfile PR before the next normal build."
+          echo "::warning::BREAK-GLASS FFmpeg pin override — using org Actions variables, not ${LOCKFILE_PATH}. Reason: ${FFMPEG_PIN_OVERRIDE_REASON}. Land a deploy.devops lockfile PR before the next normal build."
         fi
 
         platform="${DOCKER_PLATFORM_INPUT:-}"
