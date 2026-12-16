@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Emit FFmpeg pin env assignments for CI (lockfile or break-glass override).
-
-Prints KEY=value lines for $GITHUB_ENV (value is everything after the first =).
-Do not `source` this output in bash — values may contain spaces; the composite
-action loads them with a line parser instead.
-
-Shared by daiseeai/workflows fetch-ffmpeg-pin composite action.
-Canonical lockfile lives in daiseeai/deploy.devops (ffmpeg.lock.json).
-"""
+"""Emit FFmpeg pin KEY=value lines for CI (lockfile or break-glass override)."""
 
 from __future__ import annotations
 
@@ -107,8 +99,6 @@ def from_override_env() -> dict[str, str]:
         "FFMPEG_SHA256_ARM64", out["FFMPEG_SHA256_ARM64"].lower()
     )
     out["FFMPEG_PIN_SOURCE"] = "override"
-    # Reason stays in the step env for the Actions warning; do not emit it here
-    # (avoids GITHUB_ENV noise and shell-load footguns with spaces).
     return out
 
 
