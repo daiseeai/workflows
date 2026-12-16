@@ -50,6 +50,10 @@ inputs:
       linux/amd64 or linux/arm64. Empty defaults to the runner native arch.
     required: false
     default: ""
+  metadata-file:
+    description: Optional path for Docker to verify the selected platform, archive root and SHA-256
+    required: false
+    default: ""
   archive-name:
     description: Output filename for the downloaded archive
     required: false
@@ -101,5 +105,6 @@ runs:
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
         LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
         LOCKFILE_PATH: ${{ github.workspace }}/.ffmpeg-pin/${{ inputs.lockfile-path }}
+        METADATA_FILE: ${{ inputs.metadata-file }}
         ARCHIVE_NAME: ${{ inputs.archive-name }}
       run: bash "$GITHUB_ACTION_PATH/fetch.sh"

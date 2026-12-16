@@ -1,77 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-resolve=(python3 "${GITHUB_ACTION_PATH}/resolve_ffmpeg_pin.py")
-if [ "${FFMPEG_PIN_OVERRIDE}" = "true" ]; then
+resolve=(python3 "$GITHUB_ACTION_PATH/resolve_ffmpeg_pin.py" --platform "${DOCKER_PLATFORM_INPUT:-}")
+if [[ "$FFMPEG_PIN_OVERRIDE" == true ]]; then
   resolve+=(--override)
 else
   resolve+=(--lockfile "${LOCAL_LOCKFILE:-$LOCKFILE_PATH}")
 fi
+if [[ -n "${METADATA_FILE:-}" ]]; then
+  resolve+=(--metadata-file "$METADATA_FILE")
+fi
 
-# Parse the validated output once, without shared files or shell evaluation.
+# Read the resolver's validated fields without evaluating shell expressions.
 pin=$("${resolve[@]}")
 while IFS='=' read -r key value; do
   case "$key" in
-    FFMPEG_S3_BUCKET|FFMPEG_BUILD|FFMPEG_VERSION|FFMPEG_SHA256_AMD64|FFMPEG_SHA256_ARM64|FFMPEG_PIN_SOURCE)
+    FFMPEG_S3_BUCKET|FFMPEG_BUILD|FFMPEG_VERSION|FFMPEG_SHA256_*|FFMPEG_PIN_SOURCE|DOCKER_PLATFORM|FFMPEG_SHA256|FFMPEG_S3_URI)
       export "$key=$value"
       ;;
-    *) echo "unexpected pin key: $key"; exit 1 ;;
+    *) echo "unexpected pin key: $key" >&2; exit 1 ;;
   esac
 done <<< "$pin"
 
-if [ "${FFMPEG_PIN_SOURCE}" = "override" ]; then
-  echo "::warning::BREAK-GLASS FFmpeg pin override — using org Actions variables, instead of the source lockfile. Reason: ${FFMPEG_PIN_OVERRIDE_REASON}. Land a deploy.devops lockfile PR before the next normal build."
+if [[ "$FFMPEG_PIN_SOURCE" == override ]]; then
+  echo "::warning::BREAK-GLASS FFmpeg pin override from org variables. Reason: $FFMPEG_PIN_OVERRIDE_REASON. Land a deploy.devops lockfile PR before the next normal build."
 fi
 
-platform="${DOCKER_PLATFORM_INPUT:-}"
-if [ -z "$platform" ]; then
-  case "$(uname -m)" in
-    x86_64) platform=linux/amd64 ;;
-    aarch64|arm64) platform=linux/arm64 ;;
-    *)
-      echo "unsupported arch: $(uname -m)"
-      exit 1
-      ;;
-  esac
-fi
-case "$platform" in
-  linux/amd64)
-    arch=linux64
-    sha256="$FFMPEG_SHA256_AMD64"
-    ;;
-  linux/arm64)
-    arch=linuxarm64
-    sha256="$FFMPEG_SHA256_ARM64"
-    ;;
-  *)
-    echo "unsupported docker-platform: $platform (use linux/amd64 or linux/arm64)"
-    exit 1
-    ;;
-esac
-
-if ! echo "$sha256" | grep -Eq '^[0-9a-f]{64}$'; then
-  echo "FFMPEG_SHA256 must be 64 lowercase hex chars, got: ${sha256}"
-  exit 1
-fi
-
-key="${FFMPEG_BUILD}/ffmpeg-${FFMPEG_BUILD}-${arch}-gpl-${FFMPEG_VERSION}.tar.xz"
 mkdir -p "$(dirname -- "$ARCHIVE_NAME")"
-aws s3 cp "s3://${FFMPEG_S3_BUCKET}/${key}" "${ARCHIVE_NAME}"
-echo "${sha256}  ${ARCHIVE_NAME}" | sha256sum -c -
+aws s3 cp "$FFMPEG_S3_URI" "$ARCHIVE_NAME"
+printf '%s  %s\n' "$FFMPEG_SHA256" "$ARCHIVE_NAME" | sha256sum -c -
 
+printf '%s\n' "$pin" >> "$GITHUB_ENV"
 {
-  printf '%s\n' "$pin"
-  echo "DOCKER_PLATFORM=${platform}"
-  echo "FFMPEG_SHA256=${sha256}"
-} >> "${GITHUB_ENV}"
+  echo "docker-platform=$DOCKER_PLATFORM"
+  echo "ffmpeg-build=$FFMPEG_BUILD"
+  echo "ffmpeg-version=$FFMPEG_VERSION"
+  echo "ffmpeg-sha256=$FFMPEG_SHA256"
+  echo "ffmpeg-pin-source=$FFMPEG_PIN_SOURCE"
+  echo "archive-path=$ARCHIVE_NAME"
+} >> "$GITHUB_OUTPUT"
 
-{
-  echo "docker-platform=${platform}"
-  echo "ffmpeg-build=${FFMPEG_BUILD}"
-  echo "ffmpeg-version=${FFMPEG_VERSION}"
-  echo "ffmpeg-sha256=${sha256}"
-  echo "ffmpeg-pin-source=${FFMPEG_PIN_SOURCE}"
-  echo "archive-path=${ARCHIVE_NAME}"
-} >> "${GITHUB_OUTPUT}"
-
-echo "FFmpeg pin source=${FFMPEG_PIN_SOURCE} build=${FFMPEG_BUILD} version=${FFMPEG_VERSION} platform=${platform}"
+echo "FFmpeg pin source=$FFMPEG_PIN_SOURCE build=$FFMPEG_BUILD version=$FFMPEG_VERSION platform=$DOCKER_PLATFORM"

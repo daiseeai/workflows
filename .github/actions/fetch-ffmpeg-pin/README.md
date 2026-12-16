@@ -11,6 +11,21 @@ replaces the platform-specific environment values.
     local-lockfile: ffmpeg.lock.json
     docker-platform: linux/arm64
     archive-name: docker/ffmpeg/archives/arm64/ffmpeg.tar.xz
+    metadata-file: docker/ffmpeg/archives/arm64/artifact.json
+```
+
+The Python resolver selects the Docker platform, upstream archive name,
+S3 URI and expected checksum. An empty `docker-platform` uses the runner's
+native architecture. An explicit target takes precedence, including during
+cross-platform builds. The optional `metadata-file` holds the resolved
+`platform`, archive directory `root` and `sha256` for Docker to check again.
+The fetch step exposes `FFMPEG_S3_URI` alongside the existing environment
+values after verification succeeds.
+
+To inspect a pin offline, run the resolver from this directory.
+
+```bash
+python3 resolve_ffmpeg_pin.py --lockfile /path/to/ffmpeg.lock.json --platform linux/arm64
 ```
 
 Without a local lockfile the action checks out the canonical pin using
