@@ -12,7 +12,9 @@ devops FFmpeg S3 bucket, verify SHA-256, and export pin fields to
    (typically `aws-actions/configure-aws-credentials` assuming the devops
    GitHub deploy role) **before** this action.
 2. `ssh-key: ${{ secrets.BUILD_SSH_KEY }}` so the action can checkout private
-   `daiseeai/deploy.devops` (skipped when using override).
+   `daiseeai/deploy.devops` (skipped when using override). The lockfile is
+   checked out to `.ffmpeg-pin/` under `GITHUB_WORKSPACE` (`actions/checkout`
+   rejects paths outside the workspace such as `runner.temp`).
 3. For override: job env must set `FFMPEG_OVERRIDE_S3_BUCKET`,
    `FFMPEG_OVERRIDE_BUILD`, `FFMPEG_OVERRIDE_VERSION`,
    `FFMPEG_OVERRIDE_SHA256_AMD64`, `FFMPEG_OVERRIDE_SHA256_ARM64` (usually from

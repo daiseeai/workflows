@@ -74,13 +74,14 @@ outputs:
 runs:
   using: composite
   steps:
+    # path must stay under GITHUB_WORKSPACE — actions/checkout rejects runner.temp.
     - name: Checkout canonical FFmpeg pin lockfile
       if: inputs.override != 'true'
       uses: actions/checkout@v4
       with:
         repository: ${{ inputs.lockfile-repository }}
         ref: ${{ inputs.lockfile-ref }}
-        path: ${{ runner.temp }}/ffmpeg-pin-sot
+        path: .ffmpeg-pin
         sparse-checkout: ${{ inputs.lockfile-path }}
         sparse-checkout-cone-mode: false
         ssh-key: ${{ inputs.ssh-key }}
@@ -94,7 +95,7 @@ runs:
         FFMPEG_PIN_OVERRIDE: ${{ inputs.override }}
         FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
-        LOCKFILE_PATH: ${{ runner.temp }}/ffmpeg-pin-sot/${{ inputs.lockfile-path }}
+        LOCKFILE_PATH: ${{ github.workspace }}/.ffmpeg-pin/${{ inputs.lockfile-path }}
         ARCHIVE_NAME: ${{ inputs.archive-name }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
