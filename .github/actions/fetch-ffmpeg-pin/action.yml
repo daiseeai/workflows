@@ -1,0 +1,139 @@
+name: Fetch pinned FFmpeg archive
+description: >
+  Resolve ffmpeg.lock.json (or break-glass org Actions variable override),
+  download the matching archive from the devops S3 bucket, verify SHA-256, and
+  export pin fields to GITHUB_ENV for docker build --build-arg.
+
+  Caller must configure AWS credentials with s3:GetObject on the archives
+  bucket before this action runs.
+
+inputs:
+  lockfile:
+    description: Path to ffmpeg.lock.json relative to working-directory
+    required: false
+    default: ffmpeg.lock.json
+  working-directory:
+    description: Directory containing the lockfile; archive is written here
+    required: false
+    default: "."
+  override:
+    description: >
+      If true, use FFMPEG_OVERRIDE_* environment variables (from org Actions
+      vars) instead of the lockfile. Requires override-reason.
+    required: false
+    default: "false"
+  override-reason:
+    description: Required when override is true (incident URL or short why)
+    required: false
+    default: ""
+  docker-platform:
+    description: >
+      linux/amd64 or linux/arm64. Empty defaults to the runner native arch.
+    required: false
+    default: ""
+  archive-name:
+    description: Output filename for the downloaded archive
+    required: false
+    default: ffmpeg-archive.tar.xz
+
+outputs:
+  docker-platform:
+    description: Resolved Docker --platform value
+    value: ${{ steps.fetch.outputs.docker-platform }}
+  ffmpeg-build:
+    description: FFmpeg build id / S3 prefix
+    value: ${{ steps.fetch.outputs.ffmpeg-build }}
+  ffmpeg-version:
+    description: FFmpeg version segment
+    value: ${{ steps.fetch.outputs.ffmpeg-version }}
+  ffmpeg-sha256:
+    description: SHA-256 of the archive for the resolved platform
+    value: ${{ steps.fetch.outputs.ffmpeg-sha256 }}
+  ffmpeg-pin-source:
+    description: lockfile or override
+    value: ${{ steps.fetch.outputs.ffmpeg-pin-source }}
+  archive-path:
+    description: Path to the downloaded archive (under working-directory)
+    value: ${{ steps.fetch.outputs.archive-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pin, fetch archive, verify SHA-256
+      id: fetch
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FFMPEG_PIN_OVERRIDE: ${{ inputs.override }}
+        FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
+        DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
+        LOCKFILE: ${{ inputs.lockfile }}
+        ARCHIVE_NAME: ${{ inputs.archive-name }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+
+        resolve=(python3 "${ACTION_PATH}/resolve_ffmpeg_pin.py" --lockfile "${LOCKFILE}")
+        if [ "${FFMPEG_PIN_OVERRIDE}" = "true" ]; then
+          resolve+=(--override)
+        fi
+        "${resolve[@]}" | tee /tmp/ffmpeg-pin.env >> "${GITHUB_ENV}"
+        set -a
+        # shellcheck disable=SC1091
+        . /tmp/ffmpeg-pin.env
+        set +a
+
+        if [ "${FFMPEG_PIN_SOURCE}" = "override" ]; then
+          echo "::warning::BREAK-GLASS FFmpeg pin override — using org Actions variables, not ${LOCKFILE}. Reason: ${FFMPEG_PIN_OVERRIDE_REASON}. Land a lockfile PR before the next normal build."
+        fi
+
+        platform="${DOCKER_PLATFORM_INPUT:-}"
+        if [ -z "$platform" ]; then
+          case "$(uname -m)" in
+            x86_64) platform=linux/amd64 ;;
+            aarch64|arm64) platform=linux/arm64 ;;
+            *)
+              echo "unsupported arch: $(uname -m)"
+              exit 1
+              ;;
+          esac
+        fi
+        case "$platform" in
+          linux/amd64)
+            arch=linux64
+            sha256="$FFMPEG_SHA256_AMD64"
+            ;;
+          linux/arm64)
+            arch=linuxarm64
+            sha256="$FFMPEG_SHA256_ARM64"
+            ;;
+          *)
+            echo "unsupported docker-platform: $platform (use linux/amd64 or linux/arm64)"
+            exit 1
+            ;;
+        esac
+
+        if ! echo "$sha256" | grep -Eq '^[0-9a-f]{64}$'; then
+          echo "FFMPEG_SHA256 must be 64 lowercase hex chars, got: ${sha256}"
+          exit 1
+        fi
+
+        key="${FFMPEG_BUILD}/ffmpeg-${FFMPEG_BUILD}-${arch}-gpl-${FFMPEG_VERSION}.tar.xz"
+        aws s3 cp "s3://${FFMPEG_S3_BUCKET}/${key}" "${ARCHIVE_NAME}"
+        echo "${sha256}  ${ARCHIVE_NAME}" | sha256sum -c -
+
+        {
+          echo "DOCKER_PLATFORM=${platform}"
+          echo "FFMPEG_SHA256=${sha256}"
+        } >> "${GITHUB_ENV}"
+
+        {
+          echo "docker-platform=${platform}"
+          echo "ffmpeg-build=${FFMPEG_BUILD}"
+          echo "ffmpeg-version=${FFMPEG_VERSION}"
+          echo "ffmpeg-sha256=${sha256}"
+          echo "ffmpeg-pin-source=${FFMPEG_PIN_SOURCE}"
+          echo "archive-path=${ARCHIVE_NAME}"
+        } >> "${GITHUB_OUTPUT}"
+
+        echo "FFmpeg pin source=${FFMPEG_PIN_SOURCE} build=${FFMPEG_BUILD} version=${FFMPEG_VERSION} platform=${platform}"

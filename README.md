@@ -5,4 +5,15 @@ Only generic worflows and scripts should be added to this repo.
 See link below why this is the case:
 
 https://docs.github.com/en/actions/using-workflows/reusing-workflows#limitations
+
 ## Workflows
+
+Reusable workflows under `.github/workflows/`.
+
+## Composite actions
+
+| Action | Purpose |
+| --- | --- |
+| [`fetch-ffmpeg-pin`](.github/actions/fetch-ffmpeg-pin) | Resolve `ffmpeg.lock.json` (or break-glass override), download from devops S3, verify SHA-256 |
+
+Pin action refs to a commit SHA from consuming repos (same as reusable workflows).
