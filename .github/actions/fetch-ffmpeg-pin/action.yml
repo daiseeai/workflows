@@ -68,7 +68,7 @@ outputs:
     description: Resolved Docker --platform value
     value: ${{ steps.fetch.outputs.docker-platform }}
   ffmpeg-build:
-    description: FFmpeg build id / S3 prefix
+    description: Upstream FFmpeg build identifier
     value: ${{ steps.fetch.outputs.ffmpeg-build }}
   ffmpeg-version:
     description: FFmpeg version segment

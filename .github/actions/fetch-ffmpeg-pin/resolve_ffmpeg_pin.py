@@ -67,6 +67,15 @@ def validate_pin(pin: dict) -> None:
         if not isinstance(value, str) or not SAFE_TOKEN_RE.fullmatch(value):
             raise SystemExit(f"{key} must match {SAFE_TOKEN_RE.pattern}, got: {value!r}")
 
+    # A staged release has its own immutable location. Older locks and
+    # emergency overrides store the files directly under the build name.
+    if "s3_prefix" in pin:
+        prefix = pin["s3_prefix"]
+        pattern = re.escape(pin["build"]) + r"/(autobuild-[0-9]{4}(?:-[0-9]{2}){4})/[0-9a-f]{32}"
+        match = re.fullmatch(pattern, prefix) if isinstance(prefix, str) else None
+        if not match or match[1] != pin.get("release"):
+            raise SystemExit("s3_prefix must match the pinned build, dated release and upload ID")
+
     # Check every digest, even when fetching only one architecture.
     hashes = pin["sha256"]
     for arch in ARCHIVES:
@@ -81,12 +90,13 @@ def resolve_artifact(pin: dict, docker_platform: str) -> dict[str, str]:
     validate_pin(pin)
     arch = resolve_arch(docker_platform)
     build = pin["build"]
+    prefix = pin.get("s3_prefix", build)
     root = f"ffmpeg-{build}-{ARCHIVES[arch]}-gpl-{pin['version']}"
     return {
         "platform": f"linux/{arch}",
         "root": root,
         "sha256": pin["sha256"][arch].lower(),
-        "uri": f"s3://{pin['s3_bucket']}/{build}/{root}.tar.xz",
+        "uri": f"s3://{pin['s3_bucket']}/{prefix}/{root}.tar.xz",
     }
 
 

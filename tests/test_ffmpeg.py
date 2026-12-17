@@ -103,6 +103,38 @@ printf %s "$PAYLOAD" > "$4"
             check=False,
         )
 
+    def test_release_prefix_changes_only_the_storage_location(self):
+        release = "autobuild-2025-08-31-13-00"
+        prefix = f"n6.1.3/{release}/" + "a" * 32
+        self.pin.update(build="n6.1.3", version="6.1", release=release, s3_prefix=prefix)
+        for arch, platform in (("amd64", "linux64"), ("arm64", "linuxarm64")):
+            root = f"ffmpeg-n6.1.3-{platform}-gpl-6.1"
+            metadata = self.root / f"{arch}.json"
+            result = self.fetch(
+                arch,
+                EXPECTED_URI=f"s3://archives/{prefix}/{root}.tar.xz",
+                METADATA_FILE=str(metadata),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(metadata.read_text())["root"], root)
+            self.assertIn("ffmpeg-build=n6.1.3\n", (self.root / "outputs").read_text())
+
+    def test_reject_invalid_or_mismatched_prefix(self):
+        release = "autobuild-2026-12-14-12-45"
+        self.pin["release"] = release
+        prefix = f"{self.pin['build']}/{release}/" + "a" * 32
+        for invalid in (
+            None,
+            "",
+            "../" + prefix,
+            prefix + "\n",
+            prefix[:-1],
+            prefix.replace("10.1", "10.2"),
+            prefix.replace("12-14", "12-15"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(SystemExit, "s3_prefix"):
+                resolve_artifact({**self.pin, "s3_prefix": invalid}, "linux/amd64")
+
     def test_offline_validation_does_not_download_or_export(self):
         for arch in self.sha:
             result = self.fetch(arch, VALIDATE_ONLY="true", METADATA_FILE="metadata")

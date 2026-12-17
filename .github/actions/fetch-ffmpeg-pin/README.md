@@ -26,6 +26,12 @@ cross-platform builds. The optional `metadata-file` holds the resolved
 The fetch step exposes `FFMPEG_S3_URI` alongside the existing environment
 values after verification succeeds.
 
+New source locks record `s3_prefix` as `<build>/<dated release>/<upload ID>`.
+The resolver checks the build and release against the lock and requires a
+32-character lowercase hexadecimal upload ID. Only the S3 directory changes.
+The archive filename and unpacked directory still use the upstream build
+name. Locks without this field and emergency overrides use `<build>/`.
+
 To inspect a pin offline, run the resolver from this directory.
 
 ```bash
