@@ -5,6 +5,10 @@ this action once per platform. Give the two calls different output paths.
 Use the outputs from each step for its checksum. The second invocation
 replaces the platform-specific environment values.
 
+For PR checks, set `validate-only: true`, `local-lockfile` and the target
+platform. This runs the same resolver without AWS, remote checkout, metadata
+files or exported outputs. Archive verification still runs during publication.
+
 ```yaml
 - uses: daiseeai/workflows/.github/actions/fetch-ffmpeg-pin@<commit>
   with:

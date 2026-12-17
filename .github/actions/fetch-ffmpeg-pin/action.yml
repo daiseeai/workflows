@@ -5,11 +5,15 @@ description: >
   from the devops S3 bucket, verify SHA-256, and export pin fields to
   GITHUB_ENV for docker build --build-arg.
 
-  Caller must configure AWS credentials with s3:GetObject on the archives
-  bucket before this action runs. Pass ssh-key (typically secrets.BUILD_SSH_KEY)
+  Downloads require AWS credentials with s3:GetObject on the archives
+  bucket. Pass ssh-key (typically secrets.BUILD_SSH_KEY)
   so the action can checkout private daiseeai/deploy.devops for the lockfile.
 
 inputs:
+  validate-only:
+    description: Check the source lock and platform offline without downloading or exporting a pin
+    required: false
+    default: "false"
   working-directory:
     description: Directory where the archive is written for docker build
     required: false
@@ -84,7 +88,7 @@ runs:
   steps:
     # path must stay under GITHUB_WORKSPACE — actions/checkout rejects runner.temp.
     - name: Checkout canonical FFmpeg pin lockfile
-      if: inputs.override != 'true' && inputs.local-lockfile == ''
+      if: inputs.validate-only != 'true' && inputs.override != 'true' && inputs.local-lockfile == ''
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: ${{ inputs.lockfile-repository }}
@@ -100,6 +104,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        VALIDATE_ONLY: ${{ inputs.validate-only }}
         FFMPEG_PIN_OVERRIDE: ${{ inputs.override }}
         FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}

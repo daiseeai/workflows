@@ -2,6 +2,11 @@
 set -euo pipefail
 
 resolve=(python3 "$GITHUB_ACTION_PATH/resolve_ffmpeg_pin.py" --platform "${DOCKER_PLATFORM_INPUT:-}")
+if [[ "${VALIDATE_ONLY:-false}" == true ]]; then
+  [[ "$FFMPEG_PIN_OVERRIDE" == false ]] || { echo "Validation requires a local lock" >&2; exit 1; }
+  "${resolve[@]}" --lockfile "${LOCAL_LOCKFILE:?Set local-lockfile for validation}" >/dev/null
+  exit 0
+fi
 if [[ "$FFMPEG_PIN_OVERRIDE" == true ]]; then
   resolve+=(--override)
 else

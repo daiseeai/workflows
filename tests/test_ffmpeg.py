@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -101,6 +102,15 @@ printf %s "$PAYLOAD" > "$4"
             text=True,
             check=False,
         )
+
+    def test_offline_validation_does_not_download_or_export(self):
+        for arch in self.sha:
+            result = self.fetch(arch, VALIDATE_ONLY="true", METADATA_FILE="metadata")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.pin["sha256"]["arm64"] = "broken"
+        self.assertNotEqual(self.fetch(VALIDATE_ONLY="true").returncode, 0)
+        for path in ("archives", "metadata", "outputs", "env"):
+            self.assertFalse((self.root / path).exists())
 
     def test_local_lock(self):
         for arch in self.sha:
@@ -251,3 +261,86 @@ class ImageLockTest(unittest.TestCase):
         result = self.resolve(path=str(nested / path.name))
         self.assertIn("deploy.devops checkout", result.stderr)
         self.assertEqual(result.stdout, "")
+
+
+class PromotionTest(unittest.TestCase):
+    def setUp(self):
+        with patch.object(sys, "path", [str(RESOLVE.parent), *sys.path]):
+            self.promote = runpy.run_path(str(RESOLVE.parent / "promotion.py"))["resolve_promotion"]
+        repo = {"full_name": "daiseeai/deploy.devops"}
+        self.pr = {
+            "base": {"repo": repo, "ref": "main", "sha": "a" * 40},
+            "head": {"repo": repo, "sha": "b" * 40},
+        }
+        self.pin = {
+            "image": "ghcr.io/daiseeai/ffmpeg",
+            "digest": "sha256:" + "d" * 64,
+            "source_commit": "e" * 40,
+            "build": "n9.1-example",
+            "version": "9.1",
+            "pin_source": "lockfile",
+        }
+        self.change = {"filename": "ffmpeg-image.lock.json", "status": "added", "sha": "c" * 40}
+        self.entry = {
+            "path": self.change["filename"],
+            "sha": self.change["sha"],
+            "type": "blob",
+            "mode": "100644",
+            "size": 300,
+        }
+        self.api = self.enterContext(patch("subprocess.check_output", side_effect=self.reply))
+
+    def reply(self, args):
+        prefix = "repos/daiseeai/deploy.devops/"
+        self.assertEqual(args[:2], ["gh", "api"])
+        replies = {
+            prefix + "compare/" + "a" * 40 + "..." + "b" * 40: {"files": [self.change]},
+            prefix + "git/trees/" + "b" * 40: {"truncated": False, "tree": [self.entry]},
+            prefix + "git/blobs/" + "c" * 40: {
+                "sha": "c" * 40,
+                "encoding": "base64",
+                "content": base64.b64encode(json.dumps(self.pin).encode()).decode(),
+            },
+        }
+        return json.dumps(replies[args[2]]).encode()
+
+    def test_new_promotion_and_rollback_use_immutable_refs(self):
+        for status in ("added", "modified"):
+            self.change["status"] = status
+            result = self.promote(self.pr)
+            self.assertEqual(result["image"], self.pin["image"] + "@" + self.pin["digest"])
+            self.assertEqual(result["lock-commit"], self.pr["head"]["sha"])
+            self.assertEqual(result["source-commit"], self.pin["source_commit"])
+
+    def test_reject_mixed_changes_before_reading_candidate(self):
+        self.api.side_effect = None
+        self.api.return_value = json.dumps(
+            {"files": [self.change, {"filename": "docker/ffmpeg/verify-index.sh"}]}
+        )
+        with self.assertRaisesRegex(ValueError, "only add or modify"):
+            self.promote(self.pr)
+        self.api.assert_called_once()
+
+    def test_reject_forks_and_other_bases(self):
+        with patch.dict(self.pr["base"], ref="other"), self.assertRaises(ValueError):
+            self.promote(self.pr)
+        with (
+            patch.dict(self.pr["head"], repo={"full_name": "other/repo"}),
+            self.assertRaises(ValueError),
+        ):
+            self.promote(self.pr)
+        self.api.assert_not_called()
+
+    def test_reject_invalid_lock_or_tree(self):
+        for status in ("removed", "renamed"):
+            with patch.dict(self.change, status=status), self.assertRaises(ValueError):
+                self.promote(self.pr)
+        for change in ({"mode": "120000"}, {"size": 20000}, {"sha": "f" * 40}):
+            with (
+                patch.dict(self.entry, change),
+                self.assertRaisesRegex(ValueError, "regular lockfile"),
+            ):
+                self.promote(self.pr)
+        self.pin["image"] = "another/registry"
+        with self.assertRaisesRegex(ValueError, "invalid FFmpeg image lock field"):
+            self.promote(self.pr)

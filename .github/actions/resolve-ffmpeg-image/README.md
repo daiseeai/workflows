@@ -13,6 +13,11 @@ The action also outputs `build`, `version`, `pin-source` and two full Git SHAs.
   while giving the application a new lock commit. Unrelated commits on
   `main` can also advance the checkout SHA.
 
-Publisher PR validation passes `local-lockfile: ffmpeg-image.lock.json` at
-the root of its own checkout. Both modes require the file to match the
-committed bytes. The checkout SHA is derived from Git, never from the JSON.
+Local validation accepts `local-lockfile: ffmpeg-image.lock.json` at the
+checkout root. Both checkout modes compare the file with the committed bytes.
+
+For promotions use `promotion: true` with a read-only `GH_TOKEN` on
+`pull_request_target` against `deploy.devops` main. The action compares
+the event SHAs and reads only a single regular lock blob via the API.
+It never checks out the candidate. In this mode `lock-commit` is the
+candidate SHA. Applications still resolve the approved checkout after merge.

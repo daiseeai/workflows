@@ -1,11 +1,15 @@
 name: Resolve approved FFmpeg image
 description: Read the reviewed multi-platform image digest from deploy.devops
 inputs:
+  promotion:
+    description: Read only the candidate lock from a deploy.devops pull_request_target event
+    required: false
+    default: "false"
   ssh-key:
     description: Read-only key for the private deploy.devops repository
     required: false
   local-lockfile:
-    description: Proposed lockfile in the publisher workspace for PR validation
+    description: Local lockfile at the root of a Git checkout
     required: false
     default: ""
 outputs:
@@ -25,12 +29,12 @@ outputs:
     description: Publisher commit
     value: ${{ steps.pin.outputs.source-commit }}
   lock-commit:
-    description: Exact deploy.devops checkout containing the resolved image lock
+    description: Exact deploy.devops commit containing the resolved image lock
     value: ${{ steps.pin.outputs.lock-commit }}
 runs:
   using: composite
   steps:
-    - if: inputs.local-lockfile == ''
+    - if: inputs.promotion != 'true' && inputs.local-lockfile == ''
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: daiseeai/deploy.devops
@@ -44,5 +48,10 @@ runs:
       shell: bash
       env:
         LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
+        PROMOTION: ${{ inputs.promotion }}
       run: |
+        if [[ "$PROMOTION" == true ]]; then
+          python3 "$GITHUB_ACTION_PATH/promotion.py" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         python3 "$GITHUB_ACTION_PATH/resolve.py" "${LOCAL_LOCKFILE:-$GITHUB_WORKSPACE/.ffmpeg-image/ffmpeg-image.lock.json}" >> "$GITHUB_OUTPUT"
