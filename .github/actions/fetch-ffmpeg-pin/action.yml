@@ -86,14 +86,23 @@ outputs:
 runs:
   using: composite
   steps:
-    # path must stay under GITHUB_WORKSPACE — actions/checkout rejects runner.temp.
-    - name: Checkout canonical FFmpeg pin lockfile
+    # actions/checkout requires a workspace path. Only remove a directory we created.
+    - name: Allocate lockfile checkout directory
+      id: lockdir
       if: inputs.validate-only != 'true' && inputs.override != 'true' && inputs.local-lockfile == ''
+      shell: bash
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        path=$(mktemp -d .ffmpeg-pin.XXXXXXXX)
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+
+    - name: Checkout canonical FFmpeg pin lockfile
+      if: steps.lockdir.outputs.path != ''
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: ${{ inputs.lockfile-repository }}
         ref: ${{ inputs.lockfile-ref }}
-        path: .ffmpeg-pin
+        path: ${{ steps.lockdir.outputs.path }}
         sparse-checkout: ${{ inputs.lockfile-path }}
         sparse-checkout-cone-mode: false
         ssh-key: ${{ inputs.ssh-key }}
@@ -109,7 +118,14 @@ runs:
         FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
         LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
-        LOCKFILE_PATH: ${{ github.workspace }}/.ffmpeg-pin/${{ inputs.lockfile-path }}
+        LOCKFILE_PATH: ${{ github.workspace }}/${{ steps.lockdir.outputs.path }}/${{ inputs.lockfile-path }}
         METADATA_FILE: ${{ inputs.metadata-file }}
         ARCHIVE_NAME: ${{ inputs.archive-name }}
       run: bash "$GITHUB_ACTION_PATH/fetch.sh"
+
+    - name: Remove private lockfile checkout
+      if: always() && steps.lockdir.outputs.path != ''
+      shell: bash
+      env:
+        LOCKDIR: ${{ steps.lockdir.outputs.path }}
+      run: rm -rf -- "${GITHUB_WORKSPACE:?}/${LOCKDIR:?}"
