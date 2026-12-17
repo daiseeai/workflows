@@ -34,12 +34,23 @@ outputs:
 runs:
   using: composite
   steps:
-    - if: inputs.promotion != 'true' && inputs.local-lockfile == ''
+    # actions/checkout requires a workspace path. Only remove a directory we created.
+    - name: Allocate image lockfile checkout directory
+      id: lockdir
+      if: inputs.promotion != 'true' && inputs.local-lockfile == ''
+      shell: bash
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        path=$(mktemp -d .ffmpeg-image.XXXXXXXX)
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+
+    - name: Checkout approved FFmpeg image lockfile
+      if: steps.lockdir.outputs.path != ''
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: daiseeai/deploy.devops
         ref: main
-        path: .ffmpeg-image
+        path: ${{ steps.lockdir.outputs.path }}
         sparse-checkout: /ffmpeg-image.lock.json
         sparse-checkout-cone-mode: false
         ssh-key: ${{ inputs.ssh-key }}
@@ -47,6 +58,7 @@ runs:
     - id: pin
       shell: bash
       env:
+        LOCKDIR: ${{ steps.lockdir.outputs.path }}
         LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
         PROMOTION: ${{ inputs.promotion }}
       run: |
@@ -54,4 +66,11 @@ runs:
           python3 "$GITHUB_ACTION_PATH/promotion.py" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        python3 "$GITHUB_ACTION_PATH/resolve.py" "${LOCAL_LOCKFILE:-$GITHUB_WORKSPACE/.ffmpeg-image/ffmpeg-image.lock.json}" >> "$GITHUB_OUTPUT"
+        python3 "$GITHUB_ACTION_PATH/resolve.py" "${LOCAL_LOCKFILE:-$GITHUB_WORKSPACE/${LOCKDIR:?}/ffmpeg-image.lock.json}" >> "$GITHUB_OUTPUT"
+
+    - name: Remove private image lockfile checkout
+      if: always() && steps.lockdir.outputs.path != ''
+      shell: bash
+      env:
+        LOCKDIR: ${{ steps.lockdir.outputs.path }}
+      run: rm -rf -- "${GITHUB_WORKSPACE:?}/${LOCKDIR:?}"
