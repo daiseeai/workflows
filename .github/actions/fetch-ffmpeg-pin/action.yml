@@ -1,0 +1,131 @@
+name: Fetch pinned FFmpeg archive
+description: >
+  Resolve the canonical ffmpeg.lock.json from daiseeai/deploy.devops (or
+  break-glass org Actions variable override), download the matching archive
+  from the devops S3 bucket, verify SHA-256, and export pin fields to
+  GITHUB_ENV for docker build --build-arg.
+
+  Downloads require AWS credentials with s3:GetObject on the archives
+  bucket. Pass ssh-key (typically secrets.BUILD_SSH_KEY)
+  so the action can checkout private daiseeai/deploy.devops for the lockfile.
+
+inputs:
+  validate-only:
+    description: Check the source lock and platform offline without downloading or exporting a pin
+    required: false
+    default: "false"
+  working-directory:
+    description: Directory where the archive is written for docker build
+    required: false
+    default: "."
+  local-lockfile:
+    description: Already checked out lockfile relative to the working directory
+    required: false
+    default: ""
+  lockfile-repository:
+    description: GitHub repo that owns the canonical ffmpeg.lock.json
+    required: false
+    default: daiseeai/deploy.devops
+  lockfile-ref:
+    description: Git ref in lockfile-repository (branch, tag, or SHA)
+    required: false
+    default: main
+  lockfile-path:
+    description: Path to the lockfile inside lockfile-repository
+    required: false
+    default: ffmpeg.lock.json
+  ssh-key:
+    description: >
+      SSH key for checking out lockfile-repository (e.g. secrets.BUILD_SSH_KEY).
+      Required only for a remote checkout.
+    required: false
+  override:
+    description: >
+      If true, use FFMPEG_OVERRIDE_* environment variables (from org Actions
+      vars) instead of the lockfile. Requires override-reason.
+    required: false
+    default: "false"
+  override-reason:
+    description: Required when override is true (incident URL or short why)
+    required: false
+    default: ""
+  docker-platform:
+    description: >
+      linux/amd64 or linux/arm64. Empty defaults to the runner native arch.
+    required: false
+    default: ""
+  metadata-file:
+    description: Optional path for Docker to verify the selected platform, archive root and SHA-256
+    required: false
+    default: ""
+  archive-name:
+    description: Output filename for the downloaded archive
+    required: false
+    default: ffmpeg-archive.tar.xz
+
+outputs:
+  docker-platform:
+    description: Resolved Docker --platform value
+    value: ${{ steps.fetch.outputs.docker-platform }}
+  ffmpeg-build:
+    description: Upstream FFmpeg build identifier
+    value: ${{ steps.fetch.outputs.ffmpeg-build }}
+  ffmpeg-version:
+    description: FFmpeg version segment
+    value: ${{ steps.fetch.outputs.ffmpeg-version }}
+  ffmpeg-sha256:
+    description: SHA-256 of the archive for the resolved platform
+    value: ${{ steps.fetch.outputs.ffmpeg-sha256 }}
+  ffmpeg-pin-source:
+    description: lockfile or override
+    value: ${{ steps.fetch.outputs.ffmpeg-pin-source }}
+  archive-path:
+    description: Path to the downloaded archive (under working-directory)
+    value: ${{ steps.fetch.outputs.archive-path }}
+
+runs:
+  using: composite
+  steps:
+    # actions/checkout requires a workspace path. Only remove a directory we created.
+    - name: Allocate lockfile checkout directory
+      id: lockdir
+      if: inputs.validate-only != 'true' && inputs.override != 'true' && inputs.local-lockfile == ''
+      shell: bash
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        path=$(mktemp -d .ffmpeg-pin.XXXXXXXX)
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+
+    - name: Checkout canonical FFmpeg pin lockfile
+      if: steps.lockdir.outputs.path != ''
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: ${{ inputs.lockfile-repository }}
+        ref: ${{ inputs.lockfile-ref }}
+        path: ${{ steps.lockdir.outputs.path }}
+        sparse-checkout: ${{ inputs.lockfile-path }}
+        sparse-checkout-cone-mode: false
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+
+    - name: Resolve pin, fetch archive, verify SHA-256
+      id: fetch
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VALIDATE_ONLY: ${{ inputs.validate-only }}
+        FFMPEG_PIN_OVERRIDE: ${{ inputs.override }}
+        FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
+        DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
+        LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
+        LOCKFILE_PATH: ${{ github.workspace }}/${{ steps.lockdir.outputs.path }}/${{ inputs.lockfile-path }}
+        METADATA_FILE: ${{ inputs.metadata-file }}
+        ARCHIVE_NAME: ${{ inputs.archive-name }}
+      run: bash "$GITHUB_ACTION_PATH/fetch.sh"
+
+    - name: Remove private lockfile checkout
+      if: always() && steps.lockdir.outputs.path != ''
+      shell: bash
+      env:
+        LOCKDIR: ${{ steps.lockdir.outputs.path }}
+      run: rm -rf -- "${GITHUB_WORKSPACE:?}/${LOCKDIR:?}"
