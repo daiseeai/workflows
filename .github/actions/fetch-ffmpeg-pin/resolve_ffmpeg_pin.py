@@ -41,8 +41,8 @@ def from_override_env() -> dict:
 
     def required(field: str) -> str:
         key = f"FFMPEG_OVERRIDE_{field}"
-        value = os.environ.get(key, "").strip()
-        if not value:
+        value = os.environ.get(key, "")
+        if not value.strip():
             raise SystemExit(
                 f"set org Actions variable FFMPEG_{field} for override (missing env {key})"
             )
@@ -51,6 +51,8 @@ def from_override_env() -> dict:
     return {
         "s3_bucket": required("S3_BUCKET"),
         "build": required("BUILD"),
+        "release": required("RELEASE"),
+        "s3_prefix": required("S3_PREFIX"),
         "version": required("VERSION"),
         "sha256": {arch: required(f"SHA256_{arch.upper()}") for arch in ARCHIVES},
     }
@@ -59,7 +61,7 @@ def from_override_env() -> dict:
 def validate_pin(pin: dict) -> None:
     if not isinstance(pin, dict):
         raise SystemExit("FFmpeg pin must be a JSON object")
-    for key in ("s3_bucket", "build", "version", "sha256"):
+    for key in ("s3_bucket", "build", "version", "release", "s3_prefix", "sha256"):
         if key not in pin:
             raise SystemExit(f"missing key: {key}")
     for key in ("s3_bucket", "build", "version"):
@@ -67,14 +69,19 @@ def validate_pin(pin: dict) -> None:
         if not isinstance(value, str) or not SAFE_TOKEN_RE.fullmatch(value):
             raise SystemExit(f"{key} must match {SAFE_TOKEN_RE.pattern}, got: {value!r}")
 
-    # A staged release has its own immutable location. Older locks and
-    # emergency overrides store the files directly under the build name.
-    if "s3_prefix" in pin:
-        prefix = pin["s3_prefix"]
-        pattern = re.escape(pin["build"]) + r"/(autobuild-[0-9]{4}(?:-[0-9]{2}){4})/[0-9a-f]{32}"
-        match = re.fullmatch(pattern, prefix) if isinstance(prefix, str) else None
-        if not match or match[1] != pin.get("release"):
-            raise SystemExit("s3_prefix must match the pinned build, dated release and upload ID")
+    release = pin["release"]
+    if not isinstance(release, str) or not re.fullmatch(
+        r"autobuild-[0-9]{4}(?:-[0-9]{2}){4}", release
+    ):
+        raise SystemExit("release must be a dated autobuild-YYYY-MM-DD-HH-MM tag")
+    prefix = pin["s3_prefix"]
+    directory = f"{pin['build']}/{release}/"
+    if (
+        pin["build"] in (".", "..")
+        or not isinstance(prefix, str)
+        or not re.fullmatch(re.escape(directory) + r"[0-9a-f]{32}", prefix)
+    ):
+        raise SystemExit("s3_prefix must match the pinned build, dated release and upload ID")
 
     # Check every digest, even when fetching only one architecture.
     hashes = pin["sha256"]
@@ -90,7 +97,7 @@ def resolve_artifact(pin: dict, docker_platform: str) -> dict[str, str]:
     validate_pin(pin)
     arch = resolve_arch(docker_platform)
     build = pin["build"]
-    prefix = pin.get("s3_prefix", build)
+    prefix = pin["s3_prefix"]
     root = f"ffmpeg-{build}-{ARCHIVES[arch]}-gpl-{pin['version']}"
     return {
         "platform": f"linux/{arch}",

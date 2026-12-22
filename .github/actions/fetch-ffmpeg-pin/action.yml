@@ -42,7 +42,8 @@ inputs:
   override:
     description: >
       If true, use FFMPEG_OVERRIDE_* environment variables (from org Actions
-      vars) instead of the lockfile. Requires override-reason.
+      vars) instead of the lockfile. Requires override-reason and all pin fields,
+      including FFMPEG_OVERRIDE_RELEASE and FFMPEG_OVERRIDE_S3_PREFIX.
     required: false
     default: "false"
   override-reason:

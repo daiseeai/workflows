@@ -17,6 +17,9 @@ RESOLVE = ACTIONS / "resolve-ffmpeg-image/resolve.py"
 
 
 class FFmpegTest(unittest.TestCase):
+    release = "autobuild-2026-12-14-12-45"
+    prefix = f"n10.1-example/{release}/" + "a" * 32
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -26,6 +29,8 @@ class FFmpegTest(unittest.TestCase):
             "s3_bucket": "archives",
             "build": "n10.1-example",
             "version": "10.1",
+            "release": self.release,
+            "s3_prefix": self.prefix,
             "sha256": self.sha,
         }
         aws = self.root / "aws"
@@ -38,7 +43,10 @@ printf %s "$PAYLOAD" > "$4"
 
     def test_explicit_platform_resolves_archive_and_checksum(self):
         for arch, upstream in (("amd64", "linux64"), ("arm64", "linuxarm64")):
-            with self.subTest(arch=arch), patch("platform.machine", side_effect=AssertionError):
+            with (
+                self.subTest(arch=arch),
+                patch("platform.machine", side_effect=AssertionError),
+            ):
                 target = f"linux/{arch}"
                 root = f"ffmpeg-n10.1-example-{upstream}-gpl-10.1"
                 self.assertEqual(
@@ -46,7 +54,7 @@ printf %s "$PAYLOAD" > "$4"
                     {
                         "platform": target,
                         "root": root,
-                        "uri": f"s3://archives/n10.1-example/{root}.tar.xz",
+                        "uri": f"s3://archives/{self.prefix}/{root}.tar.xz",
                         "sha256": self.sha[arch],
                     },
                 )
@@ -92,7 +100,7 @@ printf %s "$PAYLOAD" > "$4"
             "DOCKER_PLATFORM_INPUT": f"linux/{arch}",
             "FFMPEG_PIN_OVERRIDE": "false",
             "PAYLOAD": arch,
-            "EXPECTED_URI": f"s3://archives/n10.1-example/ffmpeg-n10.1-example-{key_arch}-gpl-10.1.tar.xz",
+            "EXPECTED_URI": f"s3://archives/{self.prefix}/ffmpeg-n10.1-example-{key_arch}-gpl-10.1.tar.xz",
         }
         return subprocess.run(
             ["bash", str(FETCH / "fetch.sh")],
@@ -120,19 +128,23 @@ printf %s "$PAYLOAD" > "$4"
             self.assertIn("ffmpeg-build=n6.1.3\n", (self.root / "outputs").read_text())
 
     def test_reject_invalid_or_mismatched_prefix(self):
-        release = "autobuild-2026-12-14-12-45"
-        self.pin["release"] = release
-        prefix = f"{self.pin['build']}/{release}/" + "a" * 32
+        prefix = self.prefix
         for invalid in (
             None,
             "",
             "../" + prefix,
             prefix + "\n",
+            "n10.1-example",
+            prefix + "/",
             prefix[:-1],
+            prefix[:-1] + "F",
             prefix.replace("10.1", "10.2"),
             prefix.replace("12-14", "12-15"),
         ):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(SystemExit, "s3_prefix"):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(SystemExit, "s3_prefix"),
+            ):
                 resolve_artifact({**self.pin, "s3_prefix": invalid}, "linux/amd64")
 
     def test_offline_validation_does_not_download_or_export(self):
@@ -172,9 +184,10 @@ printf %s "$PAYLOAD" > "$4"
         self.assertFalse((self.root / "env").exists())
         self.assertFalse((self.root / "outputs").exists())
 
-    def test_override(self):
-        self.pin = {}
-        override = {
+    def override(self):
+        return {
+            "FFMPEG_OVERRIDE_RELEASE": self.release,
+            "FFMPEG_OVERRIDE_S3_PREFIX": self.prefix,
             "FFMPEG_PIN_OVERRIDE": "true",
             "FFMPEG_OVERRIDE_BUILD": "n10.1-example",
             "FFMPEG_OVERRIDE_S3_BUCKET": "archives",
@@ -182,11 +195,51 @@ printf %s "$PAYLOAD" > "$4"
             "FFMPEG_OVERRIDE_SHA256_AMD64": self.sha["amd64"],
             "FFMPEG_OVERRIDE_SHA256_ARM64": self.sha["arm64"],
         }
+
+    def test_override(self):
+        self.pin = {}  # An override must work without consulting the source lock.
+        override = self.override()
         self.assertIn("requires", self.fetch(**override).stderr)
-        result = self.fetch("arm64", **override, FFMPEG_PIN_OVERRIDE_REASON="urgent maintenance")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("ffmpeg-pin-source=override", (self.root / "outputs").read_text())
-        self.assertIn(f"ffmpeg-sha256={self.sha['arm64']}", (self.root / "outputs").read_text())
+        for arch in self.sha:
+            with self.subTest(arch=arch):
+                result = self.fetch(
+                    arch, **override, FFMPEG_PIN_OVERRIDE_REASON="urgent maintenance"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                outputs = (self.root / "outputs").read_text()
+                self.assertIn("ffmpeg-pin-source=override", outputs)
+                self.assertIn(f"ffmpeg-sha256={self.sha[arch]}", outputs)
+
+    def test_lock_and_override_require_the_same_staged_location(self):
+        for field, value in (
+            ("release", None),
+            ("s3_prefix", None),
+            ("release", ""),
+            ("s3_prefix", ""),
+            ("release", "latest"),
+            ("release", "autobuild-2026-12-15-12-45"),
+            ("s3_prefix", "n10.1-example"),
+            ("s3_prefix", self.prefix.replace("example", "other")),
+            ("s3_prefix", self.prefix + "/"),
+            ("s3_prefix", self.prefix + "\n"),
+            ("s3_prefix", self.prefix[:-1]),
+        ):
+            with self.subTest(field=field, value=value), patch.dict(self.pin):
+                override = self.override()
+                key = f"FFMPEG_OVERRIDE_{field.upper()}"
+                if value is None:
+                    del self.pin[field]
+                    del override[key]
+                else:
+                    self.pin[field] = override[key] = value
+                for result in (
+                    self.fetch(),
+                    self.fetch(**override, FFMPEG_PIN_OVERRIDE_REASON="incident"),
+                ):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(field, result.stderr.lower())
+                for path in ("archives", "outputs", "env"):
+                    self.assertFalse((self.root / path).exists())
 
 
 class ImageLockTest(unittest.TestCase):

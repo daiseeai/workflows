@@ -26,11 +26,15 @@ cross-platform builds. The optional `metadata-file` holds the resolved
 The fetch step exposes `FFMPEG_S3_URI` alongside the existing environment
 values after verification succeeds.
 
-New source locks record `s3_prefix` as `<build>/<dated release>/<upload ID>`.
+Source locks and emergency overrides require both `release` (a dated
+`autobuild-YYYY-MM-DD-HH-MM` tag) and `s3_prefix` in the form
+`<build>/<release>/<upload ID>` without a trailing slash.
 The resolver checks the build and release against the lock and requires a
 32-character lowercase hexadecimal upload ID. Only the S3 directory changes.
 The archive filename and unpacked directory still use the upstream build
-name. Locks without this field and emergency overrides use `<build>/`.
+name. Missing or inconsistent fields fail before any S3 download.
+Retries of the same release use distinct IDs. Copy both values from the
+same verified upload as the archive hashes.
 
 To inspect a pin offline, run the resolver from this directory.
 
@@ -41,7 +45,8 @@ python3 resolve_ffmpeg_pin.py --lockfile /path/to/ffmpeg.lock.json --platform li
 Without a local lockfile the action checks out the canonical pin using
 `ssh-key`. A publisher can set `override: true` with a single-line
 `override-reason` and environment variables `FFMPEG_OVERRIDE_S3_BUCKET`,
-`FFMPEG_OVERRIDE_BUILD`, `FFMPEG_OVERRIDE_VERSION`, `FFMPEG_OVERRIDE_SHA256_AMD64`
+`FFMPEG_OVERRIDE_BUILD`, `FFMPEG_OVERRIDE_VERSION`, `FFMPEG_OVERRIDE_RELEASE`,
+`FFMPEG_OVERRIDE_S3_PREFIX`, `FFMPEG_OVERRIDE_SHA256_AMD64`
 and `FFMPEG_OVERRIDE_SHA256_ARM64`. Both paths verify the downloaded bytes.
 
 Application builds should use [resolve-ffmpeg-image](../resolve-ffmpeg-image).
