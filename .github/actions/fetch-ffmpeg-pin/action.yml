@@ -119,7 +119,8 @@ runs:
         FFMPEG_PIN_OVERRIDE_REASON: ${{ inputs.override-reason }}
         DOCKER_PLATFORM_INPUT: ${{ inputs.docker-platform }}
         LOCAL_LOCKFILE: ${{ inputs.local-lockfile }}
-        LOCKFILE_PATH: ${{ github.workspace }}/${{ steps.lockdir.outputs.path }}/${{ inputs.lockfile-path }}
+        LOCKDIR: ${{ steps.lockdir.outputs.path }}
+        LOCKFILE_PATH: ${{ inputs.lockfile-path }}
         METADATA_FILE: ${{ inputs.metadata-file }}
         ARCHIVE_NAME: ${{ inputs.archive-name }}
       run: bash "$GITHUB_ACTION_PATH/fetch.sh"

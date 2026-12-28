@@ -174,6 +174,19 @@ printf %s "$PAYLOAD" > "$4"
             self.assertEqual(env["FFMPEG_SHA256"], outputs["ffmpeg-sha256"])
             self.assertEqual(env["FFMPEG_S3_URI"], uri)
 
+    def test_remote_lock_uses_runner_workspace(self):
+        workspace = self.root / "mounted workspace"
+        lock = workspace / ".ffmpeg-pin.test" / "pins" / "source.json"
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps(self.pin))
+        result = self.fetch(
+            LOCAL_LOCKFILE="",
+            GITHUB_WORKSPACE=str(workspace),
+            LOCKDIR=".ffmpeg-pin.test",
+            LOCKFILE_PATH="pins/source.json",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_fail_closed(self):
         self.assertIn("unsupported docker-platform", self.fetch("386").stderr)
         self.assertNotEqual(self.fetch(PAYLOAD="broken").returncode, 0)

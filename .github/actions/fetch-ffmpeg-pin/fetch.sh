@@ -10,7 +10,7 @@ fi
 if [[ "$FFMPEG_PIN_OVERRIDE" == true ]]; then
   resolve+=(--override)
 else
-  resolve+=(--lockfile "${LOCAL_LOCKFILE:-$LOCKFILE_PATH}")
+  resolve+=(--lockfile "${LOCAL_LOCKFILE:-${GITHUB_WORKSPACE:?}/${LOCKDIR:?}/${LOCKFILE_PATH:?}}")
 fi
 if [[ -n "${METADATA_FILE:-}" ]]; then
   resolve+=(--metadata-file "$METADATA_FILE")
